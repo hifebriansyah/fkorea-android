@@ -45,7 +45,7 @@ public class PullToRefreshLayout extends FrameLayout {
         int padV = Math.round(7 * d);
         header.setPadding(padH, padV, padH, padV);
         GradientDrawable pill = new GradientDrawable();
-        pill.setColor(Color.parseColor("#0D5338"));
+        pill.setColor(Color.parseColor("#831843"));
         pill.setCornerRadius(20 * d);
         pill.setStroke(Math.round(1 * d), Color.parseColor("#DB2777"));
         header.setBackground(pill);

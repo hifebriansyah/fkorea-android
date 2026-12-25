@@ -2,6 +2,7 @@ package id.situs.fkorea;
 
 import android.app.Activity;
 import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
@@ -40,6 +41,7 @@ public class PlayerActivity extends Activity {
     private int[] ids; // all episodes in their order
     private String[] numbers;
     private boolean[] there; // which ones are downloaded
+    private String[] early; // addresses of those that are still being downloaded
     private int at; // the one that plays
     private TextView subsTv, subsBtn;
     private final List<String> languages = new ArrayList<>();
@@ -60,6 +62,7 @@ public class PlayerActivity extends Activity {
     private int countdownSec = 0;
     private boolean isDestroyed = false;
     private boolean seeking = false;
+    private double partHere = 1; // of the playing episode, less than 1 while it is still being downloaded
 
     private final Runnable hideControlsTask = () -> {
         if (!isDestroyed && videoView.isPlaying() && controlsOverlay != null) {
@@ -88,6 +91,29 @@ public class PlayerActivity extends Activity {
         }
     };
 
+    /** How much of an unfinished episode is on the server. Stops when the download is over. */
+    private final Runnable partTask = new Runnable() {
+        @Override
+        public void run() {
+            if (isDestroyed || partHere >= 1) return;
+            int ep = ids[at];
+            ApiClient.EXEC.execute(() -> {
+                try {
+                    JSONObject answer = ApiClient.getJson(PlayerActivity.this, "/api/downloads");
+                    JSONArray waiting = answer.getJSONArray("waiting");
+                    double part = 1;
+                    for (int i = 0; i < waiting.length(); i++) {
+                        JSONObject j = waiting.getJSONObject(i);
+                        if (j.optInt("epId") == ep && j.optLong("total") > 0) part = Math.min(0.999, j.optDouble("done") / j.optLong("total"));
+                    }
+                    final double now = part;
+                    ApiClient.MAIN.post(() -> { if (ids[at] == ep) partHere = now; });
+                } catch (Exception ignored) {} // the next round asks again
+            });
+            ApiClient.MAIN.postDelayed(this, 2000);
+        }
+    };
+
     private final Runnable countdownTask = new Runnable() {
         @Override
         public void run() {
@@ -112,8 +138,9 @@ public class PlayerActivity extends Activity {
         ids = getIntent().getIntArrayExtra("ids");
         numbers = getIntent().getStringArrayExtra("numbers");
         there = getIntent().getBooleanArrayExtra("there");
+        early = getIntent().getStringArrayExtra("early");
         at = getIntent().getIntExtra("at", 0);
-        if (ids == null || numbers == null || there == null || at < 0 || at >= ids.length) {
+        if (ids == null || numbers == null || there == null || early == null || at < 0 || at >= ids.length) {
             finish();
             return;
         }
@@ -237,7 +264,9 @@ public class PlayerActivity extends Activity {
         bottomBar.addView(timeTv);
 
         seekBar = new SeekBar(this);
-        seekBar.getProgressDrawable().setColorFilter(Color.parseColor("#DB2777"), PorterDuff.Mode.SRC_IN);
+        seekBar.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#DB2777")));
+        seekBar.setSecondaryProgressTintList(ColorStateList.valueOf(Color.WHITE)); // what is on the server
+        seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.WHITE));
         seekBar.getThumb().setColorFilter(Color.parseColor("#DB2777"), PorterDuff.Mode.SRC_IN);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
@@ -249,7 +278,7 @@ public class PlayerActivity extends Activity {
             }
             @Override public void onStopTrackingTouch(SeekBar sb) {
                 seeking = false;
-                videoView.seekTo(sb.getProgress());
+                seekTo(sb.getProgress());
                 scheduleAutoHide();
             }
         });
@@ -313,12 +342,10 @@ public class PlayerActivity extends Activity {
                 int pos = videoView.getCurrentPosition();
                 if (dur <= 0) return true;
                 if (e.getX() < root.getWidth() / 2f) {
-                    int target = Math.max(0, pos - 5000);
-                    videoView.seekTo(target);
+                    seekTo(pos - 5000);
                     flashJump(jumpLeftTv);
                 } else {
-                    int target = Math.min(dur, pos + 5000);
-                    videoView.seekTo(target);
+                    seekTo(pos + 5000);
                     flashJump(jumpRightTv);
                 }
                 updateProgressUI();
@@ -412,8 +439,11 @@ public class PlayerActivity extends Activity {
                 ApiClient.MAIN.post(() -> {
                     if (isDestroyed || ids[at] != ep) return;
                     for (int i = 0; i < found.length(); i++) languages.add(found.optString(i));
-                    subsBtn.setVisibility(languages.isEmpty() ? View.GONE : View.VISIBLE);
-                    loadSubtitles();
+                    subsBtn.setVisibility(View.VISIBLE);
+                    subsBtn.setEnabled(!languages.isEmpty());
+                    subsBtn.setAlpha(languages.isEmpty() ? 0.5f : 1f);
+                    if (languages.isEmpty()) subsBtn.setText("No subtitles");
+                    else loadSubtitles();
                 });
             } catch (Exception ignored) {} // plays without subtitles
         });
@@ -534,7 +564,21 @@ public class PlayerActivity extends Activity {
 
         findLanguages();
         try {
-            videoView.setVideoURI(Uri.parse(ApiClient.getBaseUrl(this) + "/video/" + ids[at]));
+            String whole = "/video/" + ids[at], address = early[at].isEmpty() ? whole : early[at];
+            partHere = early[at].isEmpty() ? 1 : 0;
+            boolean[] tried = {false};
+            ApiClient.MAIN.removeCallbacks(partTask);
+            ApiClient.MAIN.post(partTask);
+            videoView.setOnErrorListener((mp, what, extra) -> {
+                if (address.equals(whole) || tried[0]) return false;
+                // The server forgets the pieces some time after the download: go on with the MP4.
+                int reached = videoView.getCurrentPosition();
+                tried[0] = true;
+                videoView.setVideoURI(Uri.parse(ApiClient.getBaseUrl(this) + whole));
+                videoView.seekTo(reached);
+                return true;
+            });
+            videoView.setVideoURI(Uri.parse(ApiClient.getBaseUrl(this) + address));
             videoView.setOnPreparedListener(mp -> {
                 mediaPlayer = mp;
                 videoW = mp.getVideoWidth();
@@ -557,6 +601,13 @@ public class PlayerActivity extends Activity {
 
     }
 
+    /** While the episode is still being downloaded, only the part that is on the server can be reached. */
+    private void seekTo(int ms) {
+        int end = videoView.getDuration();
+        if (partHere < 1) end = Math.max(videoView.getCurrentPosition(), (int) (end * partHere) - 30000);
+        videoView.seekTo(Math.max(0, Math.min(ms, end)));
+    }
+
     private void updateProgressUI() {
         if (seeking) return;
         int dur = videoView.getDuration();
@@ -564,6 +615,7 @@ public class PlayerActivity extends Activity {
         if (dur > 0) {
             seekBar.setMax(dur);
             seekBar.setProgress(pos);
+            seekBar.setSecondaryProgress(partHere < 1 ? (int) (dur * partHere) : 0);
             timeTv.setText(fmtTime(pos) + " / " + fmtTime(dur));
         }
     }
@@ -614,6 +666,7 @@ public class PlayerActivity extends Activity {
         ApiClient.applyFullscreen(this);
         if (isFinishing()) return;
         ApiClient.MAIN.post(tickTask);
+        ApiClient.MAIN.post(partTask);
         ApiClient.MAIN.post(subsTask);
     }
 
@@ -627,6 +680,7 @@ public class PlayerActivity extends Activity {
     protected void onPause() {
         super.onPause();
         ApiClient.MAIN.removeCallbacks(tickTask);
+        ApiClient.MAIN.removeCallbacks(partTask);
         ApiClient.MAIN.removeCallbacks(subsTask);
         ApiClient.MAIN.removeCallbacks(countdownTask);
         ApiClient.MAIN.removeCallbacks(hideControlsTask);

@@ -10,6 +10,7 @@ Korean drama server on the home network. Plain Java and Android views, with no l
 - Asks the server to download episodes, and shows the state of each one.
 - Plays downloaded episodes with subtitles. Tap the language to change it or turn them off; the choice is kept. Also speed control, previous and
   next episode, and a countdown to the next one.
+- Plays an episode while it is still downloading. You can jump as far as the downloaded part goes, the lighter line on the seek bar.
 - Is a remote control for the web page: tap the cast icon and scan the QR code the page shows, or type its six digits. A
   downloaded episode then plays on the web page. The phone's volume buttons change the page's volume.
 - Changes server settings: the speed limit and automatic downloads.

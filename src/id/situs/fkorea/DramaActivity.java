@@ -39,6 +39,9 @@ public class DramaActivity extends Activity {
         long totalBytes;
         double speedBps;
         String error = "";
+        String play = ""; // still being downloaded, but it can be played from this address
+
+        boolean playable() { return downloaded || !play.isEmpty(); }
     }
 
     private int dramaId;
@@ -176,7 +179,7 @@ public class DramaActivity extends Activity {
         listView.setAdapter(adapter);
         listView.setOnItemClickListener((p, v, pos, id) -> {
             EpItem ep = episodes.get(pos);
-            if (ep.downloaded) {
+            if (ep.playable()) {
                 if (Remote.code(this) != null) playOnWebPage(ep);
                 else openPlayer(ep);
             } else if (!"downloading".equals(ep.state) && !"queued".equals(ep.state)) {
@@ -238,6 +241,7 @@ public class DramaActivity extends Activity {
                             it.percent = it.totalBytes > 0 ? (int) (it.downloadedBytes * 100 / it.totalBytes) : 0;
                             it.speedBps = j.optDouble("speed", 0);
                             it.error = j.optString("error", "");
+                            it.play = j.optString("play", "");
                         }
                         parsed.add(it);
                     }
@@ -370,10 +374,12 @@ public class DramaActivity extends Activity {
         int[] ids = new int[all.size()];
         String[] numbers = new String[all.size()];
         boolean[] there = new boolean[all.size()];
+        String[] early = new String[all.size()];
         for (int i = 0; i < ids.length; i++) {
             ids[i] = all.get(i).id;
             numbers[i] = all.get(i).number;
-            there[i] = all.get(i).downloaded;
+            there[i] = all.get(i).playable();
+            early[i] = all.get(i).downloaded ? "" : all.get(i).play;
         }
         Intent intent = new Intent(this, PlayerActivity.class);
         intent.putExtra("title", dramaTitle);
@@ -381,6 +387,7 @@ public class DramaActivity extends Activity {
         intent.putExtra("ids", ids);
         intent.putExtra("numbers", numbers);
         intent.putExtra("there", there);
+        intent.putExtra("early", early);
         startActivity(intent);
     }
 
@@ -434,14 +441,15 @@ public class DramaActivity extends Activity {
 
             EpItem ep = episodes.get(pos);
             t1.setText("Episode " + ep.number);
-            t1.setTextColor(Color.parseColor(ep.downloaded ? "#F3F2F7" : "#9893A5"));
+            t1.setTextColor(Color.parseColor(ep.playable() ? "#F3F2F7" : "#9893A5"));
 
             pb.setVisibility(View.GONE);
             if (ep.downloaded) {
                 t2.setText("Downloaded • " + fmtMB(ep.sizeBytes));
                 t2.setTextColor(Color.parseColor("#64748B"));
             } else if ("downloading".equals(ep.state)) {
-                t2.setText(ep.totalBytes > 0 ? ep.percent + "% • " + fmtMB(ep.downloadedBytes) + " / " + fmtMB(ep.totalBytes) + " • " + fmtSpeed(ep.speedBps) : "Starting...");
+                t2.setText(ep.totalBytes > 0 ? ep.percent + "% • " + fmtMB(ep.downloadedBytes) + " / " + fmtMB(ep.totalBytes) + " • " + fmtSpeed(ep.speedBps)
+                        + (ep.playable() ? " • Tap to play" : "") : "Starting...");
                 t2.setTextColor(Color.parseColor("#93C5FD"));
                 pb.setVisibility(View.VISIBLE);
                 pb.setProgress(ep.percent);
